@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import tempfile
@@ -82,7 +83,7 @@ def code_paths(product):
             # Flat SwiftPM resource-only bundles are not code-signable bundles.
             if any(path.glob("Contents/MacOS/*")) or (path / "Versions").is_dir():
                 containers.append(path)
-    if product / "Resources/bin/macOS/swama" not in code:
+    if product / "Contents/Resources/bin/macOS/swama" not in code and product / "Resources/bin/macOS/swama" not in code:
         raise RuntimeError("Component does not contain its native Mach-O CLI")
     return sorted(code) + sorted(containers, key=lambda path: len(path.parts), reverse=True)
 
@@ -141,11 +142,16 @@ def assert_unused(version):
 def prepare_version(mode):
     if run("git", "status", "--porcelain", "--untracked-files=no").strip():
         raise RuntimeError("Version preparation requires a clean tracked working tree")
-    current = json.loads(Path("package.json").read_text())["version"]
+    plist_path = Path("Info.plist")
+    plist = plistlib.loads(plist_path.read_bytes())
+    current = plist["CFBundleShortVersionString"]
     version = next_version(current, mode)
     assert_unused(version)
+    plist["CFBundleShortVersionString"] = version
+    plist["CFBundleVersion"] = version
+    plist_path.write_bytes(plistlib.dumps(plist))
     run("npm", "version", version, "--no-git-tag-version")
-    run("git", "add", "package.json")
+    run("git", "add", "Info.plist", "package.json")
     run(
         "git", "-c", "user.name=GitHub Action", "-c", "user.email=action@github.com",
         "commit", "-m", f"Release component {version}\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
@@ -155,10 +161,14 @@ def prepare_version(mode):
     print(f"Prepared {version}; branch/tag push is deferred until signed artifacts pass verification")
 
 
+def resources_root(product):
+    return product / "Contents/Resources" if (product / "Contents/Resources").is_dir() else product / "Resources"
+
+
 def verify_product(product, team):
     verify_inventory(product)
     report = verify_code(product, team)
-    smoke(product / "Resources/bin/macOS")
+    smoke(resources_root(product) / "bin/macOS")
     return report
 
 
@@ -171,18 +181,19 @@ def package(product, version):
         "--apple-id", required("NOTARY_APPLE_ID"),
         "--team-id", team, "--password", required("NOTARY_PASSWORD"),
     ]
-    if json.loads(Path("package.json").read_text())["version"] != version:
-        raise RuntimeError("Release version does not match package.json")
-    native = product / "Resources/bin/macOS"
+    if plistlib.loads(Path("Info.plist").read_bytes())["CFBundleShortVersionString"] != version:
+        raise RuntimeError("Release version does not match Info.plist")
+    res = resources_root(product)
+    native = res / "bin/macOS"
     verify_inventory(native, "SOURCE_BUILD_SHA256SUMS")
-    validate_compile_result(json.loads((product / "Resources/4D_COMPILE_RESULT.json").read_text()))
+    validate_compile_result(json.loads((res / "4D_COMPILE_RESULT.json").read_text()))
     OUTPUT.mkdir(parents=True, exist_ok=False)
     for path in code_paths(product):
         run("codesign", "--force", "--options", "runtime", "--timestamp",
             "--sign", identity, "--keychain", keychain, path)
     signing = verify_code(product, team)
     write_inventory(native)
-    write_json(product / "Resources/RELEASE_INFO.json", {
+    write_json(res / "RELEASE_INFO.json", {
         "component_version": version,
         "component_revision": run("git", "rev-parse", "HEAD").strip(),
         "workflow_revision": required("GITHUB_SHA"),

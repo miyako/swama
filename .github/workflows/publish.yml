@@ -8,18 +8,10 @@ on:
       - '.github/workflows/native-release.yml'
       - '.github/workflows/native-update.yml'
       - '.github/workflows/publish.yml'
+      - 'Info.plist'
       - 'package.json'
       - 'swama/Project/**'
       - 'swama/Resources/**'
-  push:
-    branches:
-    - main
-    paths:
-      - '*/Project/Sources/**/*.4dm'
-      - '*/Project/Sources/*/*.4DForm'
-      - '*/Project/Sources/*.4DCatalog'
-      - '*/Project/Resources/**'
-      - '*/Resources/**'
   workflow_dispatch:
     inputs:
         use_self_hosted:
@@ -34,6 +26,7 @@ on:
           - patch
           - minor 
           - major
+          default: patch
           required: true
 
 permissions:
@@ -112,6 +105,11 @@ jobs:
           project_path: ${{ steps.configure.outputs.project_path }}
           pack_project: 'true'
           use_standard_zip: 'true'
+
+      - name: convert layout
+        uses: miyako/4D/.github/actions/component-layout@v1
+        with:
+          product_path: ${{ steps.build.outputs.product_path }}
 
       - name: setup keychain 
         id: keychain
@@ -212,6 +210,11 @@ jobs:
           pack_project: 'true'
           use_standard_zip: 'true'
 
+      - name: convert layout
+        uses: miyako/4D/.github/actions/component-layout@v1
+        with:
+          product_path: ${{ steps.build.outputs.product_path }}
+
       - name: setup keychain 
         id: keychain
         uses: miyako/4D/.github/actions/deployment-setup-keychain@v1
@@ -293,8 +296,8 @@ jobs:
         run: |
           test -d "$PRODUCT_PATH"
           test -n "$(find "$PRODUCT_PATH" -iname '*.4dz' -type f -print -quit)"
-          python3 native/smoke.py "$PRODUCT_PATH/Resources/bin/macOS"
-          git diff --exit-code -- package.json native/upstream.json
+          python3 native/smoke.py "$PRODUCT_PATH/Contents/Resources/bin/macOS"
+          git diff --exit-code -- Info.plist package.json native/upstream.json
           tar -czf .native-build/swama-component-validation.tar.gz -C "$(dirname "$PRODUCT_PATH")" "$(basename "$PRODUCT_PATH")"
       - uses: actions/upload-artifact@v4
         with:
